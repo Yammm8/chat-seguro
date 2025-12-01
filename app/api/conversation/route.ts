@@ -1,9 +1,15 @@
+"use server";
+import { authenticate } from "@/app/lib/auth";
 import { prisma } from "@/app/lib/prisma";
 import { NextResponse } from "next/server";
 
 export async function POST(request: Request){
     try{
-        const {idUserA, idUserB} = await request.json();
+        const {idUserB} = await request.json();
+        const idUserA = await authenticate();
+        if(!idUserA){
+            return NextResponse.json({error: "Permiso denegado"}, {status: 401})
+        }
         if(!idUserA || !idUserB){
             return NextResponse.json({error: "Faltan usuarios para crear el chat"}, {status: 400})
         }
@@ -18,7 +24,12 @@ export async function POST(request: Request){
                 }
             },
             include: {
-                members: true,
+                members:{
+                    include:{
+                        user: true,
+                    }
+                },
+                messages: true
             }
         });
         
@@ -29,10 +40,30 @@ export async function POST(request: Request){
     }
 }
 
-export async function GET(){
+export async function GET(_request: Request){
     try{
-        const conversations = await prisma.conversation.findMany();
-        return NextResponse.json(conversations, {status : 201});
+        const userId = await authenticate();
+        if(!userId){
+            return NextResponse.json({error: "Permiso denegado"}, {status: 401})
+        }
+        const conversations = await prisma.conversation.findMany({
+            where:{
+                members:{
+                    some:{
+                        userId,
+                    },
+                }
+            },
+            include:{
+                members:{
+                    include:{
+                        user: true,
+                    }
+                },
+                messages: true,
+            }
+        });
+        return NextResponse.json(conversations, {status : 200});
     }
     catch(error){
         return NextResponse.json({error: "Error al obtener las conversaciones"}, {status: 500})

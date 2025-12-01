@@ -1,3 +1,4 @@
+"use server";
 import { authenticate } from "@/app/lib/auth";
 import { prisma } from "@/app/lib/prisma";
 import { error } from "console";
@@ -8,7 +9,7 @@ export async function POST(request: Request, context : {params : Promise<{id : s
     try{
         const { text } = await request.json();
         const { id : conversationId} = await context.params;
-        const senderId = await authenticate(request);
+        const senderId = await authenticate();
 
         if(!senderId){
             return NextResponse.json({error: "No autorizado"}, {status: 401});
@@ -44,15 +45,16 @@ export async function POST(request: Request, context : {params : Promise<{id : s
     }
 }
 
-export async function GET(_ : Request, context : {params: Promise<{id : string}>}){
-    try{
-        const { id } = await context.params;
-        const messages = await prisma.message.findMany({
-            where: {conversationId : id},
-            orderBy: { sentAt: "asc" },
-        })
-        return NextResponse.json( messages, {status: 201})
-    }catch(error){
-        return NextResponse.json({error: "Error al recuperar los mensajes"}, {status: 500});
-    }
+export async function GET(_: Request, context : {params : Promise<{id : string}>}) {
+  try {
+    const {id} = await context.params
+    const messages = await prisma.message.findMany({
+      where: { conversationId: id },
+      orderBy: { sentAt: "asc" },
+    });
+    return NextResponse.json(messages);
+  } catch (err) {
+    console.error(err);
+    return NextResponse.json({ error: "Error al recuperar mensajes" }, { status: 500 });
+  }
 }

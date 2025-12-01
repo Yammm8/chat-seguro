@@ -17,7 +17,7 @@ model User {
   id String @id @default(uuid())
   username String @unique
   hashedPassword String
-  publicKeyDH String?
+  publicKeyDH Json?
   createdAt DateTime @default(now())
 
   messages Message[]

@@ -1,23 +1,20 @@
-import { prisma } from "./prisma";
+import { cookies } from "next/headers";
+import { prisma } from "@/app/lib/prisma";
 
-export async function authenticate(request: Request) {
-    const authHeader = request.headers.get("authorization");
+export async function authenticate() {
+    const c = await cookies();
+    const token = c.get("token")?.value || null;
 
-    if(!authHeader) return null;
-
-    const token = authHeader.replace("Bearer ", "");
+    if (!token) return null;
 
     const session = await prisma.session.findUnique({
-        where:{
-            token,
-        },
-        include:{
-            user: true,
-        }
+        where: { token },
+        include: { user: true }
     });
 
-    if(!session) return null;
-    if(session.expiresAt < new Date()) return null;
+    if (!session) return null;
+    if (session.expiresAt < new Date()) return null;
+
 
     return session.userId;
 }
