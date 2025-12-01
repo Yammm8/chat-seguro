@@ -5,11 +5,13 @@ import { MessageSquare, LogOut, Plus } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
 import SelectUserModal from "../components/SelectUserModal";
 import { useRouter } from "next/navigation";
+import derivateKey from "../utils/derivateKeys";
 
 type User = {
   id: string;
   username: string;
   createdAt: string;
+  publicKeyDH: JsonWebKey;
 }
 
 type Conversation = {
@@ -27,6 +29,7 @@ type Message = {
   id?: string;
   cipherText: string;
   senderId: string;
+  iv: string;
 };
 
 export default function ChatHomePage() {
@@ -35,6 +38,7 @@ export default function ChatHomePage() {
     const [users, setUsers] = useState<User[]>([]);
     const [actualUser, setActualUser] = useState("");
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const conversationKeys = useRef<{ [conversationId: string]: CryptoKey }>({});
 
     const router = useRouter()
 
@@ -81,31 +85,60 @@ export default function ChatHomePage() {
     }
 
     const getMessages = async (idconv: string) => {
-    try {
-        const resp = await fetch(`api/conversation/${idconv}/message`, {
-            method: "GET",
-            headers: { "Content-Type": "application/json" },
-        });
-        if (!resp.ok) throw new Error("Error al cargar mensajes");
+        try {
+            const resp = await fetch(`api/conversation/${idconv}/message`);
+            if (!resp.ok) throw new Error("Error al cargar mensajes");
 
-        const data: Message[] = await resp.json();
+            const data: Message[] = await resp.json();
+            if (!activeConversation) return;
 
-        // Reemplazamos los mensajes de la conversación activa
-        setConversations(prev =>
-            prev.map(conv =>
-                conv.id === idconv ? { ...conv, messages: data } : conv
-            )
-        );
+            // Generar la clave aquí si no existe
+            let sharedKey = conversationKeys.current[activeConversation.id];
+            
+            if (!sharedKey) {
+                const otherUser = activeConversation.members.find(m => m.user.id !== actualUser)?.user;
+                if (!otherUser?.publicKeyDH) throw new Error("Usuario sin clave pública");
+                
+                const derivedKey = await derivateKey(otherUser.publicKeyDH);
+                
+                // 🔥 VALIDAR QUE NO SEA NULL
+                if (!derivedKey) {
+                    throw new Error("Error al derivar clave compartida");
+                }
+                
+                sharedKey = derivedKey; // Ahora TypeScript sabe que no es null
+                conversationKeys.current[activeConversation.id] = sharedKey;
+            }
 
-        setActiveConversation(prev =>
-            prev && prev.id === idconv ? { ...prev, messages: data } : prev
-        );
+            const decryptedMessages = await Promise.all(
+                data.map(async (msg) => {
+                    const encryptedBytes = Uint8Array.from(atob(msg.cipherText), c => c.charCodeAt(0));
+                    const iv = Uint8Array.from(atob(msg.iv), c => c.charCodeAt(0));
+                    const decrypted = await crypto.subtle.decrypt(
+                        { name: "AES-GCM", iv },
+                        sharedKey, // Ya TypeScript está seguro que no es null
+                        encryptedBytes
+                    );
+                    return { ...msg, cipherText: new TextDecoder().decode(decrypted) };
+                })
+            );
 
-    } catch (err) {
-        console.error(err);
-        toast.error("Error al recuperar mensajes");
-    }
-};
+            setConversations(prev =>
+                prev.map(conv =>
+                    conv.id === idconv ? { ...conv, messages: decryptedMessages } : conv
+                )
+            );
+
+            setActiveConversation(prev =>
+                prev && prev.id === idconv ? { ...prev, messages: decryptedMessages } : prev
+            );
+
+        } catch (err) {
+            console.error(err);
+            toast.error("Error al descifrar mensajes");
+        }
+    };
+
 
 
     useEffect(() => {
@@ -119,58 +152,94 @@ export default function ChatHomePage() {
         };
         init();
     }, []); // solo al montar
+    
 
     useEffect(() => {
-        // Cada vez que cambie la conversación activa, cargamos sus mensajes
-        if (activeConversation?.id) {
-            getMessages(activeConversation.id);
-        }
+        if (!activeConversation?.id) return;
+
+    // Cargar mensajes inicialmente
+    getMessages(activeConversation.id);
+
+    // 🔥 Polling cada 3 segundos
+    const interval = setInterval(() => {
+        getMessages(activeConversation.id);
+    }, 1000); // 3 segundos
+
+    // Limpiar intervalo al cambiar de conversación
+    return () => clearInterval(interval);
     }, [activeConversation?.id]);
+
+    useEffect(() => {
+        const initKey = async () => {
+            if (!activeConversation) return;
+            
+            const otherUser = activeConversation.members.find(m => m.user.id !== actualUser)?.user;
+            if (!otherUser?.publicKeyDH) return;
+
+            const sharedKey = await derivateKey(otherUser.publicKeyDH);
+            if (sharedKey) {
+            conversationKeys.current[activeConversation.id] = sharedKey;
+            }
+        };
+        
+        initKey();
+    }, [activeConversation]);
 
     useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [activeConversation?.messages]);
 
     const handleSendMessage = async () => {
-    if (!message.trim() || !activeConversation) return;
+        if (!message.trim() || !activeConversation) return;
 
-    try {
-        const resp = await fetch(`api/conversation/${activeConversation.id}/message`, {
+        try {
+            const sharedKey = conversationKeys.current[activeConversation.id];
+            if (!sharedKey) throw new Error("Clave compartida no disponible");
+
+            // Cifrar mensaje
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            const encryptedBuffer = await crypto.subtle.encrypt(
+            { name: "AES-GCM", iv },
+            sharedKey,
+            new TextEncoder().encode(message)
+            );
+
+            // Convertir a base64 para enviar por JSON
+            const cipherText = btoa(String.fromCharCode(...new Uint8Array(encryptedBuffer)));
+            const ivBase64 = btoa(String.fromCharCode(...iv));
+
+            const resp = await fetch(`api/conversation/${activeConversation.id}/message`, {
             method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ text: message })
-        });
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cipherText, iv: ivBase64 })
+            });
 
-        if (!resp.ok) {
+            if (!resp.ok) {
             toast.error("Error al enviar el mensaje");
             return;
-        }
+            }
 
-        const newMessage: Message = await resp.json();
+            const newMessage: Message = await resp.json();
 
-        // Actualiza conversación activa y lista de conversaciones
-        setActiveConversation(prev =>
+            setActiveConversation(prev =>
             prev ? { ...prev, messages: [...prev.messages, newMessage] } : prev
-        );
-
-        setConversations(prev =>
+            );
+            setConversations(prev =>
             prev.map(conv =>
                 conv.id === activeConversation?.id
-                    ? { ...conv, messages: [...conv.messages, newMessage] }
-                    : conv
+                ? { ...conv, messages: [...conv.messages, newMessage] }
+                : conv
             )
-        );
+            );
 
+            setMessage("");
+            toast.success("Mensaje enviado!");
+        } catch (err) {
+            console.error(err);
+            toast.error("Error al cifrar/enviar el mensaje");
+        }
+        };
 
-        setMessage(""); // limpia input
-        toast.success("Mensaje enviado!");
-    } catch (err) {
-        console.error(err);
-        toast.error("Error al enviar el mensaje");
-    }
-};
 
 
         

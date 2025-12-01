@@ -7,7 +7,7 @@ import { NextResponse } from "next/server";
 export async function POST(request: Request, context : {params : Promise<{id : string}>})
 {
     try{
-        const { text } = await request.json();
+        const { cipherText, iv } = await request.json();
         const { id : conversationId} = await context.params;
         const senderId = await authenticate();
 
@@ -15,7 +15,7 @@ export async function POST(request: Request, context : {params : Promise<{id : s
             return NextResponse.json({error: "No autorizado"}, {status: 401});
         }
 
-        if(!text){
+        if(!cipherText){
             return NextResponse.json({error: "Faltan campos"}, {status: 400 });
         }
 
@@ -29,13 +29,12 @@ export async function POST(request: Request, context : {params : Promise<{id : s
             return NextResponse.json({ error: "El usuario no pertenece a la conversación"}, {status: 403});
         }
 
-        const cipherText = text;
         const message = await prisma.message.create({
                 data: {
                     cipherText,
                     senderId,
                     conversationId,
-                    iv: "lol"
+                    iv
                 }
             });
         return NextResponse.json(message, {status: 201});
