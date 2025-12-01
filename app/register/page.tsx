@@ -4,6 +4,7 @@ import generateKeyPair from "../utils/generateKeys";
 import { MessageSquareLock } from "lucide-react";
 import toast, { Toaster } from "react-hot-toast";
 import { useRouter } from "next/navigation";
+import generateSignatureKeyPair from "../utils/generateSignatureKeys";
 
 export default function RegisterPage(){
     const [username, setUsername] = useState("");
@@ -20,29 +21,43 @@ export default function RegisterPage(){
         if (!username || !password) return toast.error('Faltan campos!');
 
         try {
-        setStatus("generating");
-        const publicKeyDH = await generateKeyPair();
+            setStatus("generating");
+            
+            const publicKeyDH = await generateKeyPair();
+            const publicKeySign = await generateSignatureKeyPair();
 
-        setStatus("registering");
-        const resp = await fetch("/api/user", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username, password, publicKeyDH }),
-        });
+            if (!publicKeyDH || !publicKeySign) {
+                toast.error('Error generando claves');
+                setStatus("error");
+                return;
+            }
 
-        const data = await resp.json();
-        if (!resp.ok) {
-            toast.error(data.error)
-            setStatus("error");
-            return;
-        }
+            setStatus("registering");
+            const resp = await fetch("/api/user", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ 
+                    username, 
+                    password, 
+                    publicKeyDH,
+                    publicKeySign,
+                }),
+            });
 
-        toast.success('Cuenta creada con éxito!');
-        handleGoLogin();
-        setStatus("done");
+            const data = await resp.json();
+            if (!resp.ok) {
+                toast.error(data.error);
+                setStatus("error");
+                return;
+            }
+
+            toast.success('Cuenta creada con éxito!');
+            handleGoLogin();
+            setStatus("done");
         } catch (err) {
-        console.error(err);
-        setStatus("error");
+            console.error(err);
+            toast.error('Error al crear cuenta');
+            setStatus("error");
         }
     };
 

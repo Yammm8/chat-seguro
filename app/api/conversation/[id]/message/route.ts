@@ -7,7 +7,7 @@ import { NextResponse } from "next/server";
 export async function POST(request: Request, context : {params : Promise<{id : string}>})
 {
     try{
-        const { cipherText, iv } = await request.json();
+        const { cipherText, iv, signature } = await request.json();
         const { id : conversationId} = await context.params;
         const senderId = await authenticate();
 
@@ -34,7 +34,8 @@ export async function POST(request: Request, context : {params : Promise<{id : s
                     cipherText,
                     senderId,
                     conversationId,
-                    iv
+                    iv,
+                    signature
                 }
             });
         return NextResponse.json(message, {status: 201});
@@ -45,15 +46,15 @@ export async function POST(request: Request, context : {params : Promise<{id : s
 }
 
 export async function GET(_: Request, context : {params : Promise<{id : string}>}) {
-  try {
-    const {id} = await context.params
-    const messages = await prisma.message.findMany({
-      where: { conversationId: id },
-      orderBy: { sentAt: "asc" },
-    });
-    return NextResponse.json(messages);
-  } catch (err) {
-    console.error(err);
-    return NextResponse.json({ error: "Error al recuperar mensajes" }, { status: 500 });
-  }
+    try {
+        const {id} = await context.params
+        const messages = await prisma.message.findMany({
+        where: { conversationId: id },
+        orderBy: { sentAt: "asc" },
+        });
+        return NextResponse.json(messages);
+    } catch (err) {
+        console.error(err);
+        return NextResponse.json({ error: "Error al recuperar mensajes" }, { status: 500 });
+    }
 }

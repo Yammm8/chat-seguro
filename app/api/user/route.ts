@@ -5,34 +5,36 @@ import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
-    try{
-        const token = req.cookies.get("token")?.value;
+    try {
         const userId = await authenticate();
-        if(!token){
-            return NextResponse.json({error: "Usuario no autenticado"}, {status: 500});
+        
+        if (!userId) {
+            return NextResponse.json(
+                { error: "Usuario no autenticado" }, 
+                { status: 401 }
+            );
         }
 
-        const User = await prisma.session.findFirst({
-            where: {
-                token,
-            },
-        });
-
         const users = await prisma.user.findMany({
-            where:{
-                username: {not: User?.id}
+            where: {
+                id: { not: userId }
             },
             select: {
                 id: true,
                 username: true,
                 createdAt: true,
+                publicKeyDH: true,
+                publicKeySign: true,
             }
         });
+
         return NextResponse.json(users);
-    }
-    catch(error)
-    {
-        return NextResponse.json({error: "Error obteniendo usuarios"}, {status: 500})
+    } catch (error) {
+        console.error("Error obteniendo usuarios:", error);
+        return NextResponse.json(
+            { error: "Error obteniendo usuarios" }, 
+            { status: 500 }
+        );
     }
 }
 
@@ -40,11 +42,18 @@ export async function GET(req: NextRequest) {
 
 export async function POST(request: Request) {
     const body = await request.json();
-    const { username, password, publicKeyDH } = body;
+    const { username, password, publicKeyDH, publicKeySign } = body;
 
     try{
-        if( !username || !password || !publicKeyDH ){
+        if( !username || !password){
             return NextResponse.json({error: "Faltan campos"}, {status: 500});
+        }
+
+        if (!publicKeyDH || !publicKeySign) {
+            return Response.json(
+                { error: 'Faltan claves públicas' }, 
+                { status: 400 }
+            );
         }
 
         const nameUser = await prisma.user.findFirst({
@@ -63,7 +72,8 @@ export async function POST(request: Request) {
             data : {
                 username,
                 hashedPassword,
-                publicKeyDH
+                publicKeyDH,
+                publicKeySign,
             }
         });
         return NextResponse.json({id: user.id, username: user.username}, {status: 201});

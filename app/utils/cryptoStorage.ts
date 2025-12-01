@@ -44,3 +44,34 @@ export async function getPrivateKey(): Promise<JsonWebKey | null> {
         getRequest.onerror = () => reject(getRequest.error);
     });
 }
+
+export function savePrivateSignatureKey(privKey: JsonWebKey) {
+    return new Promise<void>((resolve, reject) => {
+        openKeyDB().then(db => {
+            const tx = db.transaction("privateKeys", "readwrite");
+            const store = tx.objectStore("privateKeys");
+            
+            store.put({ id: "signaturePrivateKey", key: privKey });
+            
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+    });
+}
+
+export function getPrivateSignatureKey(): Promise<JsonWebKey | null> {
+    return openKeyDB().then(db => {
+        if (!db.objectStoreNames.contains("privateKeys")) {
+            return null;
+        }
+        
+        const tx = db.transaction("privateKeys", "readonly");
+        const store = tx.objectStore("privateKeys");
+        const getRequest = store.get("signaturePrivateKey");
+        
+        return new Promise((resolve, reject) => {
+            getRequest.onsuccess = () => resolve(getRequest.result?.key || null);
+            getRequest.onerror = () => reject(getRequest.error);
+        });
+    });
+}
